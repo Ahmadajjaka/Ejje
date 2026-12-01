@@ -965,28 +965,55 @@ class TransactionRepository @Inject constructor(
     }
 
     suspend fun addOtherAsset(
-        name: String,
-        assetType: String,
-        amount: Double,
-        currency: CurrencyCode,
-        note: String?,
-        userId: String,
-        userName: String
-    ): Result<OtherAssetEntity> = runCatching {
-        require(name.isNotBlank()) { "يرجى إدخال اسم الأصل" }
-        require(amount >= 0.0) { "القيمة غير صالحة" }
-        val rate = resolveRateForDate()
-        val amountUsd = CurrencyConverter.toUsd(amount, currency, rate)
-        val entity = OtherAssetEntity(
-            name = name.trim(),
-            assetType = assetType,
-            amountOriginal = amount,
-            currency = currency.code,
-            exchangeRateAtCreation = rate,
-            amountUsd = amountUsd,
-            note = note?.takeIf { it.isNotBlank() },
-            createdBy = userId
+    name: String,
+    assetType: String,
+    amount: Double,
+    currency: CurrencyCode,
+    note: String?,
+    userId: String,
+    userName: String
+): Result<OtherAssetEntity> = runCatching {
+    require(name.isNotBlank()) { "يرجى إدخال اسم الأصل" }
+    require(amount >= 0.0) { "القيمة غير صالحة" }
+
+    val rate = resolveRateForDate()
+    val amountUsd = CurrencyConverter.toUsd(amount, currency, rate)
+    val now = System.currentTimeMillis()
+
+    val entity = OtherAssetEntity(
+        name = name.trim(),
+        assetType = assetType,
+        amountOriginal = amount,
+        currency = currency.code,
+        exchangeRateAtCreation = rate,
+        amountUsd = amountUsd,
+        note = note?.takeIf { it.isNotBlank() },
+        acquiredAt = now,
+        createdAt = now,
+        updatedAt = now,
+        createdBy = userId
+    )
+
+    db.withTransaction {
+        comprehensiveDao.insertOtherAsset(entity)
+
+        systemDao.insertAuditLog(
+            AuditLogEntity(
+                userId = userId,
+                userName = userName,
+                actionType = "ADD_OTHER_ASSET",
+                entityType = "other_assets",
+                entityId = entity.id,
+                details = "إضافة أصل متجر (${entity.name}): ${
+                    NumberFormatter.formatNumber(amountUsd, 2)
+                }$",
+                createdBy = userId
+            )
         )
+    }
+
+    entity
+}
         db.withTransaction {
             comprehensiveDao.insertOtherAsset(entity)
             systemDao.insertAuditLog(
