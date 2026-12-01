@@ -30,7 +30,18 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK Packages
+        shell: bash
+        run: |
+          set -e
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
@@ -62,13 +73,13 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=MAMO,C=US"
+
             GENERATED=true
             mkdir -p keystore-out
             cp debug.keystore keystore-out/debug.keystore
-            echo "NOTE: new debug.keystore generated. Download it from Artifacts and commit it to the repo root."
+            echo "New debug.keystore generated."
           fi
 
-          # Gradle signs debug builds with this exact path by default
           cp debug.keystore "$HOME/.android/debug.keystore"
           echo "generated=$GENERATED" >> "$GITHUB_OUTPUT"
 
@@ -83,24 +94,34 @@ jobs:
       - name: Verify Android Project Structure
         shell: bash
         run: |
+          set -e
+
           for f in settings.gradle.kts build.gradle.kts app/build.gradle.kts app/google-services.json; do
             if [ ! -f "$f" ]; then
               echo "ERROR: missing file: $f"
               exit 1
             fi
           done
-          grep -q '":app"' settings.gradle.kts || { echo "ERROR: :app not included in settings.gradle.kts"; exit 1; }
+
+          grep -q '":app"' settings.gradle.kts || {
+            echo "ERROR: :app not included in settings.gradle.kts"
+            exit 1
+          }
+
           echo "Android project structure verified"
 
       - name: Bump versionCode
         shell: bash
         run: |
+          set -e
           sed -i -E "s/versionCode([ =]+)[0-9]+/versionCode\1${GITHUB_RUN_NUMBER}/" app/build.gradle.kts
           grep -n "versionCode" app/build.gradle.kts || true
 
       - name: Build MAMO Android APK
         shell: bash
         run: |
+          set -e
+
           if [ -f gradlew ]; then
             chmod +x gradlew
             ./gradlew :app:assembleDebug --no-daemon --stacktrace
@@ -113,6 +134,7 @@ jobs:
         run: |
           set -e
           mkdir -p dist
+
           APK=$(find app/build/outputs/apk/debug -name "*.apk" -type f | head -n 1)
 
           if [ -z "$APK" ]; then
@@ -122,23 +144,30 @@ jobs:
           fi
 
           cp "$APK" dist/MAMO-debug.apk
+          echo "APK extracted successfully"
 
       - name: Print Firebase SHA-1 and SHA-256
         shell: bash
         run: |
+          set -e
+
           echo "===== MAMO APK SIGNING CERTIFICATE ====="
+
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs dist/MAMO-debug.apk || true
+            "$APKSIGNER" verify --print-certs dist/MAMO-debug.apk
           else
-            echo "apksigner not found"
+            echo "ERROR: apksigner not found"
+            exit 1
           fi
 
-          echo "===== DEBUG KEYSTORE FINGERPRINTS (use these in Firebase) ====="
+          echo "===== DEBUG KEYSTORE FINGERPRINTS ====="
+
           keytool -list -v \
             -keystore "$HOME/.android/debug.keystore" \
             -storepass android \
-            -alias androiddebugkey | grep -E "SHA1|SHA256" || true
+            -alias androiddebugkey | grep -E "SHA1:|SHA256:"
 
           echo "===== APK FILE SHA-256 ====="
           sha256sum dist/MAMO-debug.apk
