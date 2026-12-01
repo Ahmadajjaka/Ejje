@@ -1,0 +1,76 @@
+
+name: Extract ZIP and Delete Archive
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    name: Extract ZIP into Repository
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find and Extract ZIP
+        shell: bash
+        run: |
+          python3 <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          root = Path.cwd()
+
+          archives = [
+              p for p in root.glob("*.zip")
+              if p.is_file()
+          ]
+
+          if len(archives) != 1:
+              raise SystemExit(
+                  f"Expected exactly one ZIP in repository root, found {len(archives)}"
+              )
+
+          archive = archives[0]
+          print(f"Extracting: {archive.name}")
+
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  target = (root / item.filename).resolve()
+
+                  if not target.is_relative_to(root.resolve()):
+                      raise SystemExit(
+                          f"Unsafe ZIP path: {item.filename}"
+                      )
+
+                  if item.is_dir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  else:
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(item) as source, open(target, "wb") as dest:
+                          dest.write(source.read())
+
+          archive.unlink()
+          print(f"Deleted original archive: {archive.name}")
+          PY
+
+      - name: Commit Extracted Files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Extract ZIP and remove original archive"
+          git push
