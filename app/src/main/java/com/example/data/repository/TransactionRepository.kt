@@ -994,8 +994,7 @@ class TransactionRepository @Inject constructor(
         createdBy = userId
     )
 
-    db.withTransaction {
-    comprehensiveDao.insertOtherAsset(entity)
+    suspend fun deleteOtherAsset(
         systemDao.insertAuditLog(
             AuditLogEntity(
                 userId = userId,
